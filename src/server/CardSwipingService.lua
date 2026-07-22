@@ -1,12 +1,15 @@
 -- CardSwipingService.lua
 -- Processes equipped card swiping at reward terminals, calculates rewards based on rarity and level,
 -- and handles the hilarious "Card Declined Chaos" viral event.
+-- Implements robust, server-authoritative swiping cooldowns and exploit protections.
 
 local CardSwipingService = {}
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GameConfig = require(ReplicatedStorage:WaitForChild("Source"):WaitForChild("GameConfig"))
 local PlayerDataManager = require(script.Parent:WaitForChild("PlayerDataManager"))
+
+CardSwipingService.Cooldowns = {} -- Key = Player, Value = tick()
 
 -- Connect networking remotes
 local Remotes = nil
@@ -218,6 +221,15 @@ end
 
 -- Swipes the card and calculates the rewards
 function CardSwipingService:SwipeCard(player, terminalPart)
+    -- Server-authoritative Cooldown Verification (e.g. 1.5-second cooldown)
+    local now = tick()
+    local lastSwipe = self.Cooldowns[player] or 0
+    if now - lastSwipe < 1.5 then
+        -- Return early and prevent remote spamming
+        return false, "CooldownActive", 0, "Too fast! Terminal is resetting."
+    end
+    self.Cooldowns[player] = now
+
     local profile = PlayerDataManager:GetProfile(player)
     if not profile then return false, "Profile not loaded" end
 

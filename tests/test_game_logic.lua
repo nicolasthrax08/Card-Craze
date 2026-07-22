@@ -4,6 +4,9 @@
 
 print("🧪 Starting Card Craze Standalone Test Suite...")
 
+-- Mock tick() to return a high static time to prevent startup cooldown rejections
+tick = function() return 1000 end
+
 -- 1. Mock Roblox Globals & Services
 local function createMockService(name)
     local svc = { Name = name }
@@ -30,6 +33,8 @@ local MockServices = {}
 -- Pre-instantiate standard mock services
 MockServices["ReplicatedStorage"] = createMockService("ReplicatedStorage")
 MockServices["DataStoreService"] = createMockService("DataStoreService")
+MockServices["RunService"] = createMockService("RunService")
+MockServices["RunService"].IsStudio = function() return true end
 
 Color3 = {
     fromRGB = function(r, g, b)

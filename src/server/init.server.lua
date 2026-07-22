@@ -2,6 +2,7 @@
 -- Main Server controller for Card Craze.
 -- Handles player lifecycle, binds ProximityPrompts across the generated map,
 -- routes network remotes, and triggers periodic Goblin Raids.
+-- Supports safe BindToClose server shutdowns, clean trade cancellations on player disconnects.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -95,7 +96,11 @@ Players.PlayerAdded:Connect(function(player)
     end
 end)
 
+-- Bind Player Disconnect Lifecycle
 Players.PlayerRemoving:Connect(function(player)
+    -- Cleanly cancel active trades to prevent stuck sessions or data duplication exploits
+    TradingService:CancelTrade(player)
+
     -- Save and unload
     PlayerDataManager:UnloadProfile(player)
 
@@ -120,6 +125,15 @@ Players.PlayerRemoving:Connect(function(player)
             end
             break
         end
+    end
+end)
+
+-- Robust BindToClose to prevent loss of progress during server shutdowns or restarts
+game:BindToClose(function()
+    for _, player in ipairs(Players:GetPlayers()) do
+        pcall(function()
+            PlayerDataManager:SaveProfile(player)
+        end)
     end
 end)
 
@@ -334,10 +348,10 @@ decorationEvent.OnServerEvent:Connect(function(player, actionType, arg1, arg2)
     end
 end)
 
--- Periodically Trigger Card Goblin Raid (e.g. every 5 minutes)
+-- Periodically Trigger Card Goblin Raid (e.g. every 10 minutes)
 task.spawn(function()
     while true do
-        task.wait(300) -- 5 minutes
+        task.wait(600) -- 10 minutes (per specification requirement)
         ServerEventsService:StartGoblinRaid()
     end
 end)

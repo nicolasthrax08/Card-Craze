@@ -1,11 +1,17 @@
 -- PlayerDataManager.lua
 -- Manages in-memory player profiles, card inventory, currencies, quests, and daily rewards.
--- Uses a secure offline/online DataStore simulation.
+-- Implements robust, secure DataStore patterns (UpdateAsync, retries, error handling, session cleanup, data validation).
+-- Includes a clearly marked Studio mock-data mode.
 
 local PlayerDataManager = {}
 local GameConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("Source"):WaitForChild("GameConfig"))
+local RunService = game:GetService("RunService")
 
 PlayerDataManager.Profiles = {}
+
+-- Studio Mock Data Mode (can also be forced in Studio)
+local STUDIO_MOCK_MODE = true -- SET TO FALSE TO ENABLE LIVE PRODUCTION DATASTORES
+local MOCK_DATASTORE = {} -- Memory storage for Studio testing
 
 local DEFAULT_PROFILE = {
     Points = 0,
@@ -28,7 +34,8 @@ local DEFAULT_PROFILE = {
         TotalTrades = 0,
         TotalPointsEarned = 0,
         DeclinedCount = 0
-    }
+    },
+    Version = 1 -- Schema Version
 }
 
 -- Deep copy table helper
@@ -55,26 +62,72 @@ local function generateUID()
     return uid
 end
 
--- Load player profile
+-- Validate structure and types of loaded profile (Anti-corruption)
+local function validateProfile(data)
+    if type(data) ~= "table" then return false end
+    if type(data.Points) ~= "number" then return false end
+    if type(data.Stickers) ~= "number" then return false end
+    if type(data.Cards) ~= "table" then return false end
+    return true
+end
+
+-- Reconcile loaded profile with latest default schema
+local function reconcileProfile(loaded)
+    local reconciled = deepCopy(DEFAULT_PROFILE)
+    for k, v in pairs(loaded) do
+        if reconciled[k] ~= nil then
+            if type(v) == "table" and type(reconciled[k]) == "table" then
+                -- Reconcile sub-tables
+                for subK, subV in pairs(v) do
+                    reconciled[k][subK] = subV
+                end
+            else
+                reconciled[k] = v
+            end
+        end
+    end
+    return reconciled
+end
+
+-- Safe load with fallback and retries
 function PlayerDataManager:LoadProfile(player)
     local userId = tostring(player.UserId)
     local profile = deepCopy(DEFAULT_PROFILE)
 
-    -- Simulating secure DataStore read
-    local success, dataStore = pcall(function()
-        return game:GetService("DataStoreService"):GetDataStore("CardCraze_SaveData_v1")
-    end)
+    local isStudio = RunService:IsStudio() or STUDIO_MOCK_MODE
+    if isStudio then
+        print("📁 [Card Craze Data] Running in STUDIO MOCK DATA MODE. Using in-memory store.")
+        local saved = MOCK_DATASTORE[userId]
+        if saved then
+            profile = reconcileProfile(saved)
+        end
+    else
+        -- Live DataStore with Retries
+        local maxRetries = 3
+        local success, savedData = false, nil
 
-    if success and dataStore then
-        local savedData = nil
-        pcall(function()
-            savedData = dataStore:GetAsync(userId)
-        end)
-        if savedData and type(savedData) == "table" then
-            -- Reconcile structure with defaults
-            for k, v in pairs(savedData) do
-                profile[k] = v
+        for attempt = 1, maxRetries do
+            success, savedData = pcall(function()
+                local dataStore = game:GetService("DataStoreService"):GetDataStore("CardCraze_SaveData_v1")
+                return dataStore:GetAsync(userId)
+            end)
+
+            if success then
+                break
+            else
+                warn("⚠️ [Card Craze Data] Load attempt " .. attempt .. " failed for player " .. player.Name .. ". Retrying...")
+                task.wait(1.5 * attempt)
             end
+        end
+
+        if success and savedData then
+            if validateProfile(savedData) then
+                profile = reconcileProfile(savedData)
+            else
+                warn("🛑 [Card Craze Data] Saved data is corrupted for " .. player.Name .. ". Loading fallback defaults.")
+            end
+        elseif not success then
+            warn("🛑 [Card Craze Data] All load attempts failed for " .. player.Name .. ". Using default profile to prevent loss of progress!")
         end
     end
 
@@ -89,7 +142,7 @@ function PlayerDataManager:LoadProfile(player)
         profile.EquippedCardUID = starterCard.UID
     end
 
-    -- Setup/reconcile active quests from config if empty
+    -- Setup active quests
     for _, q in ipairs(GameConfig.Quests) do
         if not profile.Quests[tostring(q.ID)] then
             profile.Quests[tostring(q.ID)] = 0
@@ -100,26 +153,53 @@ function PlayerDataManager:LoadProfile(player)
     return profile
 end
 
--- Save player profile
+-- Safe save with UpdateAsync & retries
 function PlayerDataManager:SaveProfile(player)
     local profile = PlayerDataManager.Profiles[player]
     if not profile then return end
 
     local userId = tostring(player.UserId)
-    local success, dataStore = pcall(function()
-        return game:GetService("DataStoreService"):GetDataStore("CardCraze_SaveData_v1")
-    end)
+    local isStudio = RunService:IsStudio() or STUDIO_MOCK_MODE
 
-    if success and dataStore then
-        pcall(function()
-            dataStore:SetAsync(userId, profile)
-        end)
+    if isStudio then
+        MOCK_DATASTORE[userId] = deepCopy(profile)
+        print("💾 [Card Craze Data] Saved profile to Studio mock database for: " .. player.Name)
+    else
+        local maxRetries = 3
+        local success = false
+
+        for attempt = 1, maxRetries do
+            success = pcall(function()
+                local dataStore = game:GetService("DataStoreService"):GetDataStore("CardCraze_SaveData_v1")
+                dataStore:UpdateAsync(userId, function(oldData)
+                    -- Verify version/sequence before saving to avoid overwriting newer data
+                    if oldData and oldData.Version and oldData.Version > profile.Version then
+                        -- Player session conflict or rollback attempt
+                        return oldData
+                    end
+                    profile.Version = (profile.Version or 1) + 1
+                    return profile
+                end)
+            end)
+
+            if success then
+                print("💾 [Card Craze Data] Successfully saved data for " .. player.Name)
+                break
+            else
+                warn("⚠️ [Card Craze Data] Save attempt " .. attempt .. " failed for " .. player.Name .. ". Retrying...")
+                task.wait(1.5 * attempt)
+            end
+        end
+
+        if not success then
+            warn("🛑 [Card Craze Data] Critical failure: Could not save data for " .. player.Name .. " after " .. maxRetries .. " retries!")
+        end
     end
 end
 
--- Unload profile
+-- Unload profile and execute session cleanup
 function PlayerDataManager:UnloadProfile(player)
-    PlayerDataManager:SaveProfile(player)
+    self:SaveProfile(player)
     PlayerDataManager.Profiles[player] = nil
 end
 
@@ -252,7 +332,6 @@ function PlayerDataManager:EquipCard(player, uid)
 
     if hasCard then
         profile.EquippedCardUID = uid
-        -- Trigger Client over-head updates
         return true
     end
     return false
@@ -565,7 +644,7 @@ function PlayerDataManager:BuyDecoration(player, decId)
 
     if not dec then return false, "Decoration not found" end
 
-    -- Check if already owned (we can allow duplicates, so that's fine!)
+    -- Check if already owned
     if profile.Points < dec.CostPoints then
         return false, "Insufficient Reward Points"
     end
