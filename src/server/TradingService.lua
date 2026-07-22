@@ -62,6 +62,7 @@ function TradingService:StartTrade(p1, p2)
             [p1] = false,
             [p2] = false
         },
+        CreatedAt = os.time(), -- Session creation timestamp
         CountdownActive = false,
         CountdownThread = nil
     }
@@ -69,8 +70,12 @@ function TradingService:StartTrade(p1, p2)
     self.ActiveSessions[sessionId] = session
 
     -- Notify both players
-    tradeRemote:FireClient(p1, "TradeStarted", sessionId, p2.Name)
-    tradeRemote:FireClient(p2, "TradeStarted", sessionId, p1.Name)
+    pcall(function()
+        tradeRemote:FireClient(p1, "TradeStarted", sessionId, p2.Name)
+    end)
+    pcall(function()
+        tradeRemote:FireClient(p2, "TradeStarted", sessionId, p1.Name)
+    end)
 
     return true, sessionId
 end
@@ -85,15 +90,15 @@ local function resetLocks(session)
     if session.CountdownActive then
         session.CountdownActive = false
         if session.CountdownThread then
-            task.cancel(session.CountdownThread)
+            pcall(function() task.cancel(session.CountdownThread) end)
             session.CountdownThread = nil
         end
-        tradeRemote:FireClient(session.Player1, "CountdownCancelled")
-        tradeRemote:FireClient(session.Player2, "CountdownCancelled")
+        pcall(function() tradeRemote:FireClient(session.Player1, "CountdownCancelled") end)
+        pcall(function() tradeRemote:FireClient(session.Player2, "CountdownCancelled") end)
     end
 
-    tradeRemote:FireClient(session.Player1, "TradeUpdated", session.Offers, session.Locked)
-    tradeRemote:FireClient(session.Player2, "TradeUpdated", session.Offers, session.Locked)
+    pcall(function() tradeRemote:FireClient(session.Player1, "TradeUpdated", session.Offers, session.Locked) end)
+    pcall(function() tradeRemote:FireClient(session.Player2, "TradeUpdated", session.Offers, session.Locked) end)
 end
 
 -- Adds a card to the trade offer
@@ -166,8 +171,8 @@ function TradingService:LockOffer(player)
 
     session.Locked[player] = true
 
-    tradeRemote:FireClient(session.Player1, "TradeUpdated", session.Offers, session.Locked)
-    tradeRemote:FireClient(session.Player2, "TradeUpdated", session.Offers, session.Locked)
+    pcall(function() tradeRemote:FireClient(session.Player1, "TradeUpdated", session.Offers, session.Locked) end)
+    pcall(function() tradeRemote:FireClient(session.Player2, "TradeUpdated", session.Offers, session.Locked) end)
 
     return true
 end
@@ -194,8 +199,8 @@ function TradingService:ConfirmTrade(player)
 
     session.Confirmed[player] = true
 
-    tradeRemote:FireClient(session.Player1, "TradeConfirmedState", session.Confirmed)
-    tradeRemote:FireClient(session.Player2, "TradeConfirmedState", session.Confirmed)
+    pcall(function() tradeRemote:FireClient(session.Player1, "TradeConfirmedState", session.Confirmed) end)
+    pcall(function() tradeRemote:FireClient(session.Player2, "TradeConfirmedState", session.Confirmed) end)
 
     -- If both confirmed, run the 3-second secure countdown
     if session.Confirmed[session.Player1] and session.Confirmed[session.Player2] then
@@ -212,8 +217,8 @@ function TradingService:StartCountdown(session)
 
     session.CountdownThread = task.spawn(function()
         for count = 3, 1, -1 do
-            tradeRemote:FireClient(session.Player1, "CountdownTick", count)
-            tradeRemote:FireClient(session.Player2, "CountdownTick", count)
+            pcall(function() tradeRemote:FireClient(session.Player1, "CountdownTick", count) end)
+            pcall(function() tradeRemote:FireClient(session.Player2, "CountdownTick", count) end)
             task.wait(1)
         end
 
@@ -229,12 +234,18 @@ function TradingService:CommitTrade(session)
     local p1 = session.Player1
     local p2 = session.Player2
 
+    -- Verify that both players are still in-game and connected!
+    if not p1 or not p1.Parent or not p2 or not p2.Parent then
+        self:CancelTrade(p1)
+        return
+    end
+
     local p1Profile = PlayerDataManager:GetProfile(p1)
     local p2Profile = PlayerDataManager:GetProfile(p2)
 
     if not p1Profile or not p2Profile then
-        tradeRemote:FireClient(p1, "TradeFailed", "Failed to load player profiles.")
-        tradeRemote:FireClient(p2, "TradeFailed", "Failed to load player profiles.")
+        pcall(function() tradeRemote:FireClient(p1, "TradeFailed", "Failed to load player profiles.") end)
+        pcall(function() tradeRemote:FireClient(p2, "TradeFailed", "Failed to load player profiles.") end)
         return
     end
 
@@ -254,8 +265,8 @@ function TradingService:CommitTrade(session)
     end
 
     if not verifyOwnership(p1, session.Offers[p1], p1Profile) or not verifyOwnership(p2, session.Offers[p2], p2Profile) then
-        tradeRemote:FireClient(p1, "TradeFailed", "One of the offered cards is no longer available in the inventory.")
-        tradeRemote:FireClient(p2, "TradeFailed", "One of the offered cards is no longer available in the inventory.")
+        pcall(function() tradeRemote:FireClient(p1, "TradeFailed", "One of the offered cards is no longer available in the inventory.") end)
+        pcall(function() tradeRemote:FireClient(p2, "TradeFailed", "One of the offered cards is no longer available in the inventory.") end)
         return
     end
 
@@ -303,8 +314,8 @@ function TradingService:CommitTrade(session)
     PlayerDataManager:CheckTitleRequirements(p2)
 
     -- Notify complete!
-    tradeRemote:FireClient(p1, "TradeCompleted")
-    tradeRemote:FireClient(p2, "TradeCompleted")
+    pcall(function() tradeRemote:FireClient(p1, "TradeCompleted") end)
+    pcall(function() tradeRemote:FireClient(p2, "TradeCompleted") end)
 end
 
 -- Cancel / Decline Trade
@@ -315,12 +326,33 @@ function TradingService:CancelTrade(player)
     self.ActiveSessions[id] = nil
 
     if session.CountdownThread then
-        task.cancel(session.CountdownThread)
+        pcall(function() task.cancel(session.CountdownThread) end)
     end
 
     -- Notify both players
-    tradeRemote:FireClient(session.Player1, "TradeCancelled", "Trade was cancelled by " .. player.Name)
-    tradeRemote:FireClient(session.Player2, "TradeCancelled", "Trade was cancelled by " .. player.Name)
+    if session.Player1 and session.Player1.Parent then
+        pcall(function()
+            tradeRemote:FireClient(session.Player1, "TradeCancelled", "Trade was cancelled.")
+        end)
+    end
+    if session.Player2 and session.Player2.Parent then
+        pcall(function()
+            tradeRemote:FireClient(session.Player2, "TradeCancelled", "Trade was cancelled.")
+        end)
+    end
 end
+
+-- Start background task to clean up old stale trades (older than 5 minutes)
+task.spawn(function()
+    while true do
+        task.wait(15)
+        local now = os.time()
+        for id, session in pairs(TradingService.ActiveSessions) do
+            if now - (session.CreatedAt or 0) > 300 then
+                TradingService:CancelTrade(session.Player1)
+            end
+        end
+    end
+end)
 
 return TradingService

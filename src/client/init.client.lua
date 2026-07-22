@@ -74,6 +74,9 @@ swipeResultEvent.OnClientEvent:Connect(function(resultType, pointsEarned, messag
     else
         playSound("9114222874", 0.8) -- Success chimes
         showOnScreenMessage(message, Color3.fromRGB(50, 255, 50))
+        if TutorialAndBillboardManager.TutorialStep == 2 then
+            TutorialAndBillboardManager:AdvanceTutorial(localPlayer, 3)
+        end
     end
 end)
 
@@ -164,6 +167,8 @@ end)
 syncDataEvent.OnClientEvent:Connect(function(actionName, arg1, arg2)
     if actionName == "StartTutorial" then
         TutorialAndBillboardManager:AdvanceTutorial(localPlayer, 1)
+    elseif actionName == "AdvanceTutorialStep" then
+        TutorialAndBillboardManager:AdvanceTutorial(localPlayer, arg1)
     elseif actionName == "SyncCurrencies" then
         -- arg1 = Points, arg2 = Stickers
         UIManager.PointsLabel.Text = "💳 Reward Points: " .. tostring(arg1)

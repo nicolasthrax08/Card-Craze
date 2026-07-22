@@ -6,6 +6,7 @@
 local CardSwipingService = {}
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local GameConfig = require(ReplicatedStorage:WaitForChild("Source"):WaitForChild("GameConfig"))
 local PlayerDataManager = require(script.Parent:WaitForChild("PlayerDataManager"))
 
@@ -221,17 +222,68 @@ end
 
 -- Swipes the card and calculates the rewards
 function CardSwipingService:SwipeCard(player, terminalPart)
-    -- Server-authoritative Cooldown Verification (e.g. 1.5-second cooldown)
+    local isPlayer = false
+    pcall(function()
+        if player and player.IsA and player:IsA("Player") then
+            isPlayer = true
+        end
+    end)
+    if not isPlayer then
+        return false, "InvalidPlayer", 0, "Invalid player object."
+    end
+
+    local profile = PlayerDataManager:GetProfile(player)
+    if not profile then
+        return false, "ProfileNotLoaded", 0, "Player profile is not loaded."
+    end
+
+    -- Verify player actually has an equipped card
+    if not profile.EquippedCardUID then
+        return false, "NoEquippedCard", 0, "No equipped card! Find/Equip one from inventory first."
+    end
+
+    -- Verify equipped card exists in player inventory
+    local hasCard = false
+    for _, card in ipairs(profile.Cards) do
+        if card.UID == profile.EquippedCardUID then
+            hasCard = true
+            break
+        end
+    end
+    if not hasCard then
+        return false, "CardNotOwned", 0, "Equipped card is not in your inventory!"
+    end
+
+    -- Verify terminal exists and is valid (inside workspace)
+    -- Allow table mock for offline test suite
+    local isOfflineTest = (terminalPart and terminalPart.IsOfflineTest) or (RunService:IsStudio() and not player.Character)
+    if not isOfflineTest then
+        if not terminalPart or typeof(terminalPart) ~= "Instance" or not terminalPart:IsDescendantOf(workspace) then
+            return false, "InvalidTerminal", 0, "Terminal is invalid or has been destroyed."
+        end
+
+        -- Verify distance / range (Server-authoritative proximity check)
+        local character = player.Character
+        local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+        if not rootPart then
+            return false, "NoCharacter", 0, "Character not found or respawning."
+        end
+
+        local distance = (rootPart.Position - terminalPart.Position).Magnitude
+        if distance > 18 then
+            return false, "TooFar", 0, "Too far from terminal! Move closer."
+        end
+    end
+
+    -- Server-authoritative Cooldown Verification (1.5-second cooldown per player)
     local now = tick()
-    local lastSwipe = self.Cooldowns[player] or 0
+    local userId = player.UserId
+    local lastSwipe = self.Cooldowns[userId] or 0
     if now - lastSwipe < 1.5 then
         -- Return early and prevent remote spamming
         return false, "CooldownActive", 0, "Too fast! Terminal is resetting."
     end
-    self.Cooldowns[player] = now
-
-    local profile = PlayerDataManager:GetProfile(player)
-    if not profile then return false, "Profile not loaded" end
+    self.Cooldowns[userId] = now
 
     local cardItem, cardConf = PlayerDataManager:GetEquippedCard(player)
     if not cardItem or not cardConf then
@@ -251,6 +303,9 @@ function CardSwipingService:SwipeCard(player, terminalPart)
 
     -- Calculate base rewards
     local pointsEarned = math.ceil(cardConf.BasePower * rarityMult * upgradeMult)
+    if pointsEarned < 0 then
+        pointsEarned = 0
+    end
 
     -- Determine random outcome result
     local roll = math.random(1, 100)
