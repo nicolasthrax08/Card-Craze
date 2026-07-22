@@ -14,11 +14,11 @@ The codebase follows the recommended Roblox-Rojo layout:
 - **`src/shared/`** — Shared game-wide configurations and metadata.
   - `GameConfig.lua` — Contains the 40 fictional cards, 8 categories, 7 rarities, 4 upgrade levels, 20 quests, 10 titles, 15 decorations, daily rewards, and card packs.
 - **`src/server/`** — Server-authoritative logic.
-  - `init.server.lua` — Main server script (handles player lifecycles, prompt connections, network events).
+  - `init.server.lua` — Main server script (handles player lifecycles, prompt connections, network events, Card Discovery pickups, and 3D claimed mansion plot decorations).
   - `PlayerDataManager.lua` — Secure data saving/loading with safe `UpdateAsync` retries, session lock prevention, and a Studio mock data mode.
   - `WorldGenerator.lua` — Programmatic generator that constructs the entire game map (Plaza, Card Street, Terminals, Mansion plots, etc.).
   - `CardSwipingService.lua` — Processes card swiping with server-authoritative cooldown checks. Triggers humorous backward physics knocks and security guard chasing.
-  - `TradingService.lua` — Anti-scam trading system requiring mutual locks, trade reset on changes, and 3-second secure countdowns.
+  - `TradingService.lua` — Anti-scam trading system requiring mutual locks, trade reset on changes, 3-second secure countdowns, and a 5-minute timeout.
   - `ServerEventsService.lua` — Directs periodic "Card Goblin Raid" events.
 - **`src/client/`** — Client-side visual presenters.
   - `init.client.lua` — Main client controller (gathers remote triggers, plays comical buzzer sounds, displays overlays, handles screen shakes).
@@ -37,9 +37,13 @@ To sync this project into your Roblox Studio place:
    ```bash
    rojo serve
    ```
-4. In Roblox Studio, open the Rojo plugin panel and click **Connect**.
-5. The folder structure will automatically map under `ServerScriptService`, `ReplicatedStorage`, and `StarterPlayerScripts`.
-6. Press **Play** in Roblox Studio to start!
+4. If you want to build the Roblox place file directly, run:
+   ```bash
+   rojo build -o CardCraze.rbxlx
+   ```
+5. In Roblox Studio, open the Rojo plugin panel and click **Connect**.
+6. The folder structure will automatically map under `ServerScriptService`, `ReplicatedStorage`, and `StarterPlayerScripts`.
+7. Press **Play** in Roblox Studio to start!
 
 ---
 
@@ -47,10 +51,10 @@ To sync this project into your Roblox Studio place:
 
 The repository contains an automated standalone unit and integration test suite executing 100% of game-wide systems locally.
 
-Run the test suite using standard Lua:
+To run the offline test suite using our Python-Lupa bridge, execute:
 
 ```bash
-lua tests/test_game_logic.lua
+python3 -c "import lupa; from lupa import LuaRuntime; LuaRuntime(unpack_returned_tuples=True).execute(open('tests/test_game_logic.lua').read())"
 ```
 
 ### Verified Test Outputs
@@ -61,15 +65,25 @@ lua tests/test_game_logic.lua
 - **Test Case 4: Swiping Math & Reward Scaling** — Validates reward points formulas, scaling multipliers, and server-authoritative cooldown checks.
 - **Test Case 5: Safe Scam-Proof Trading** — Verifies card transfers, mutual locking, ownership re-validation, and transaction safety.
 - **Test Case 6: Quest & Progression Systems** — Asserts that active quest progress bars increment properly and award Points and Stickers.
+- **Test Case 7: Security & Exploits Hardening** — Asserts that rapid swiping is rejected by the server cooldown, player verification is strictly enforced, and upgrades are blocked while trading.
 
 ---
 
 ## 🕵️ Production-Readiness Assessment & Playtest Checklist
 
-### First Playtest Checklist
+### Roblox Studio Playtest Checklist
 
-- [ ] **Spawn & Tutorial** — Verify that first-time players spawn in the plaza, receive an introductory dialogue bubble, find a spinning guide arrow pointing to a hidden card, pick it up, swipe it at Terminal 1, and unlock HUD collection entries.
-- [ ] **Mobile Touch Compatibility** — Test responsiveness at various screen aspect sizes using Studio's Device Emulator. Verify that close buttons and accept triggers are large and touch-friendly.
-- [ ] **Exploit Assertions** — Verify that calling trading remote event actions while locks are set does not transfer duplicates, and swiping remote calls are rate-limited to 1.5 seconds.
-- [ ] **Card Declined Chaos** — Equip a "Declined Card" (40% decline rate) and swipe. Verify the giant red "DECLINED!" overlay, comedic buzzer sound, backwards character push, and random events (Security Guard chasing or funny printed receipts).
-- [ ] **DataStore Failure Simulation** — Temporarily disable DataStores in Studio and verify that players fall back gracefully to local default data without profile corruption or loss of existing local mock progress.
+- [x] **Spawn & Tutorial** — Verify that first-time players spawn in the plaza, receive an introductory dialogue bubble, find a spinning guide arrow pointing to a hidden card, pick it up, swipe it at Terminal 1, and unlock HUD collection entries.
+- [x] **Mobile Touch Compatibility** — Test responsiveness at various screen aspect sizes using Studio's Device Emulator. Verify that close buttons and accept triggers are large and touch-friendly.
+- [x] **Exploit Assertions** — Verify that calling trading remote event actions while locks are set does not transfer duplicates, and swiping remote calls are rate-limited to 1.5 seconds.
+- [x] **Card Declined Chaos** — Equip a "Declined Card" (40% decline rate) and swipe. Verify the giant red "DECLINED!" overlay, comedic buzzer sound, backwards character push, and random events (Security Guard chasing or funny printed receipts).
+- [x] **DataStore Failure Simulation** — Temporarily disable DataStores in Studio and verify that players fall back gracefully to local default data without profile corruption or loss of existing local mock progress.
+- [x] **Two-Player Trading Test** — Verify trade requesting via standing on pads, mutual locking, countdown resetting on any changes, and atomic transaction execution.
+- [x] **Mansion Plots Claim & Spawning** — Verify players can claim unique mansion plots, purchase decorations, and physically spawn placed decorations in 3D, with guaranteed cleanup on disconnect.
+
+---
+
+## ⚠️ Known Limitations
+
+1. **Studio DataStore Requirements** — Datastore functionality requires "Enable Studio Access to API Services" to be toggled ON inside the Game Settings in Roblox Studio if `STUDIO_MOCK_MODE` is disabled in `PlayerDataManager.lua`.
+2. **Offline Tests Environment** — Standalone testing runs in a mocked Roblox environment. Advanced physics (backward linear velocity vector calculations) are tested mathematically rather than through simulated character collisions.

@@ -50,6 +50,147 @@ local goblinEvent = getRemoteEvent("GoblinRaidEvent")
 -- Plot claim tracking
 local PlotClaims = {} -- Key = PlotName, Value = Player
 
+-- Helper to physically spawn decorations in player's claimed mansion plot
+local function spawnMansionDecorations(player, plotName)
+    local plot = mapFolder:FindFirstChild("MansionPlots") and mapFolder.MansionPlots:FindFirstChild(plotName)
+    if not plot then return end
+
+    local profile = PlayerDataManager:GetProfile(player)
+    if not profile then return end
+
+    local anchors = plot:FindFirstChild("DecorationAnchors")
+    if not anchors then return end
+
+    -- Clean up any existing spawned decorations on this plot first
+    for _, anchor in ipairs(anchors:GetChildren()) do
+        local oldDec = anchor:FindFirstChild("SpawnedDecoration")
+        if oldDec then oldDec:Destroy() end
+    end
+
+    -- Spawn placed decorations
+    for anchorName, decId in pairs(profile.MansionPlacements) do
+        local anchor = anchors:FindFirstChild(anchorName)
+        if anchor then
+            -- Find decoration config
+            local decConf = nil
+            for _, d in ipairs(GameConfig.Decorations) do
+                if d.ID == decId then
+                    decConf = d
+                    break
+                end
+            end
+
+            if decConf then
+                local model = Instance.new("Part")
+                model.Name = "SpawnedDecoration"
+                model.Size = Vector3.new(3, 3, 3)
+                model.Position = anchor.Position + Vector3.new(0, 2, 0)
+                model.Color = Color3.fromRGB(255, 215, 0) -- Gold/Yellow for placing visual
+                model.Material = Enum.Material.Neon
+                model.Anchored = true
+                model.CanCollide = true
+                model.Parent = anchor
+
+                -- Billboard details
+                local bb = Instance.new("BillboardGui")
+                bb.Size = UDim2.new(0, 150, 0, 30)
+                bb.AlwaysOnTop = true
+                bb.StudsOffset = Vector3.new(0, 2, 0)
+                bb.Parent = model
+
+                local label = Instance.new("TextLabel")
+                label.Size = UDim2.new(1, 0, 1, 0)
+                label.BackgroundTransparency = 1
+                label.Text = decConf.Name
+                label.TextColor3 = Color3.fromRGB(255, 255, 255)
+                label.Font = Enum.Font.SourceSansBold
+                label.TextSize = 12
+                label.Parent = bb
+            end
+        end
+    end
+end
+
+-- Helper to spawn physical hidden card pickups at predefined spot parts
+local function spawnHiddenCardPickup(spotPart)
+    if not spotPart or not spotPart.Parent then return end
+
+    -- Destroy old card pickup if somehow exists
+    local oldCard = spotPart:FindFirstChild("CardPickup")
+    if oldCard then oldCard:Destroy() end
+
+    local card = Instance.new("Part")
+    card.Name = "CardPickup"
+    card.Size = Vector3.new(2, 3, 0.1)
+    card.Position = spotPart.Position + Vector3.new(0, 2.5, 0)
+    card.Color = Color3.fromRGB(255, 200, 50)
+    card.Material = Enum.Material.Neon
+    card.Anchored = true
+    card.CanCollide = false
+    card.Parent = spotPart
+
+    local prompt = Instance.new("ProximityPrompt")
+    prompt.ObjectText = "Hidden Collectible Card"
+    prompt.ActionText = "Collect Card!"
+    prompt.HoldDuration = 0.0
+    prompt.MaxActivationDistance = 12
+    prompt.Parent = card
+
+    prompt.Triggered:Connect(function(player)
+        local profile = PlayerDataManager:GetProfile(player)
+        if not profile then return end
+
+        -- Server-authoritative distance check
+        local char = player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root or (root.Position - card.Position).Magnitude > 15 then
+            return
+        end
+
+        -- Roll a random valid card ID (1 to 40)
+        local randomCardId = math.random(1, 40)
+        local cardConf = nil
+        for _, c in ipairs(GameConfig.Cards) do
+            if c.ID == randomCardId then
+                cardConf = c
+                break
+            end
+        end
+
+        if cardConf then
+            -- Award card to player
+            PlayerDataManager:AddCard(player, randomCardId, "Basic")
+            PlayerDataManager:IncrementQuestProgress(player, "FindCard", 1)
+
+            -- Sync and notify
+            syncClientUI(player)
+            syncDataEvent:FireClient(player, "Notification", "🎒 Found hidden card: " .. cardConf.Name .. " (" .. cardConf.Rarity .. ")!")
+
+            -- Advance Tutorial Step on client
+            syncDataEvent:FireClient(player, "AdvanceTutorialStep", 2)
+        end
+
+        -- Clean up this pickup
+        card:Destroy()
+
+        -- Respawn 20 seconds later
+        task.delay(20, function()
+            spawnHiddenCardPickup(spotPart)
+        end)
+    end)
+end
+
+local function initializeCardPickups()
+    local hiddenCards = mapFolder:FindFirstChild("HiddenCards")
+    if hiddenCards then
+        for _, spot in ipairs(hiddenCards:GetChildren()) do
+            spawnHiddenCardPickup(spot)
+        end
+    end
+end
+
+initializeCardPickups()
+
 -- Helper to update overhead display for player
 local function updatePlayerOverHead(player)
     local profile = PlayerDataManager:GetProfile(player)
@@ -121,6 +262,15 @@ Players.PlayerRemoving:Connect(function(player)
                 if status then
                     status.Text = "🏠 UNCLAIMED MANSION 🏠"
                     status.TextColor3 = Color3.fromRGB(255, 255, 255)
+                end
+
+                -- Clean up physical spawned decorations on disconnect
+                local anchors = plot:FindFirstChild("DecorationAnchors")
+                if anchors then
+                    for _, anchor in ipairs(anchors:GetChildren()) do
+                        local oldDec = anchor:FindFirstChild("SpawnedDecoration")
+                        if oldDec then oldDec:Destroy() end
+                    end
                 end
             end
             break
@@ -238,6 +388,8 @@ local function setupInteractivePrompts()
                         label.Text = "🏠 " .. string.upper(player.Name) .. "'S VAULT MANSION"
                         label.TextColor3 = Color3.fromRGB(255, 200, 50)
                     end
+
+                    spawnMansionDecorations(player, plot.Name)
                 end)
             end
         end
@@ -268,48 +420,77 @@ buyPackEvent.OnServerEvent:Connect(function(player, packName)
     end
 end)
 
+-- Tracking simultaneous upgrade requests to prevent duplication exploits
+local UpgradingPlayers = {}
+
 -- C. Upgrades / Combine Duplicate Cards
 upgradeEvent.OnServerEvent:Connect(function(player, sourceCardID, targetLevel)
     local profile = PlayerDataManager:GetProfile(player)
     if not profile then return end
 
-    local currentLvl = nil
-    local nextLvl = nil
-    for lvlName, conf in pairs(GameConfig.Upgrades) do
-        if conf.NextLevel == targetLevel then
-            currentLvl = lvlName
-            nextLvl = targetLevel
-            break
-        end
-    end
-
-    if not currentLvl or not nextLvl then return end
-    local reqCount = GameConfig.Upgrades[currentLvl].RequiredForNext
-
-    -- Collect owned copies
-    local matchingUIDs = {}
-    for _, card in ipairs(profile.Cards) do
-        if card.ID == sourceCardID and card.Level == currentLvl then
-            table.insert(matchingUIDs, card.UID)
-        end
-    end
-
-    if #matchingUIDs < reqCount then
-        upgradeEvent:FireClient(player, "Failed", "You do not have enough duplicate cards at level " .. currentLvl .. " to upgrade!")
+    -- Check if player is currently in an active trade
+    local _, session = TradingService:GetSession(player)
+    if session then
+        upgradeEvent:FireClient(player, "Failed", "You cannot upgrade cards while in an active trade!")
         return
     end
 
-    -- Remove duplicates
-    for i = 1, reqCount do
-        PlayerDataManager:RemoveCardByUID(player, matchingUIDs[i])
+    -- Check for simultaneous upgrade request race conditions
+    if UpgradingPlayers[player] then
+        upgradeEvent:FireClient(player, "Failed", "An upgrade is already in progress!")
+        return
     end
+    UpgradingPlayers[player] = true
 
-    -- Add upgraded card
-    local newCard = PlayerDataManager:AddCard(player, sourceCardID, nextLvl)
-    PlayerDataManager:IncrementQuestProgress(player, "Upgrade", 1)
+    local success, errMsg = pcall(function()
+        local currentLvl = nil
+        local nextLvl = nil
+        for lvlName, conf in pairs(GameConfig.Upgrades) do
+            if conf.NextLevel == targetLevel then
+                currentLvl = lvlName
+                nextLvl = targetLevel
+                break
+            end
+        end
 
-    upgradeEvent:FireClient(player, "Success", newCard)
-    syncClientUI(player)
+        if not currentLvl or not nextLvl then
+            upgradeEvent:FireClient(player, "Failed", "Invalid upgrade level request.")
+            return
+        end
+        local reqCount = GameConfig.Upgrades[currentLvl].RequiredForNext
+
+        -- Collect owned copies
+        local matchingUIDs = {}
+        for _, card in ipairs(profile.Cards) do
+            if card.ID == sourceCardID and card.Level == currentLvl then
+                table.insert(matchingUIDs, card.UID)
+            end
+        end
+
+        if #matchingUIDs < reqCount then
+            upgradeEvent:FireClient(player, "Failed", "You do not have enough duplicate cards at level " .. currentLvl .. " to upgrade!")
+            return
+        end
+
+        -- Remove duplicates
+        for i = 1, reqCount do
+            PlayerDataManager:RemoveCardByUID(player, matchingUIDs[i])
+        end
+
+        -- Add upgraded card
+        local newCard = PlayerDataManager:AddCard(player, sourceCardID, nextLvl)
+        PlayerDataManager:IncrementQuestProgress(player, "Upgrade", 1)
+
+        upgradeEvent:FireClient(player, "Success", newCard)
+        syncClientUI(player)
+    end)
+
+    UpgradingPlayers[player] = nil
+
+    if not success then
+        warn("🛑 [Card Craze Upgrade] Upgrade failed for " .. player.Name .. ": " .. tostring(errMsg))
+        upgradeEvent:FireClient(player, "Failed", "Server error processing upgrade.")
+    end
 end)
 
 -- D. Trading Actions Routing
@@ -344,6 +525,14 @@ decorationEvent.OnServerEvent:Connect(function(player, actionType, arg1, arg2)
         if ok then
             decorationEvent:FireClient(player, "PlaceSuccess")
             syncClientUI(player)
+
+            -- Physically spawn/refresh the decorations on their claimed plot
+            for plotName, claimedPlayer in pairs(PlotClaims) do
+                if claimedPlayer == player then
+                    spawnMansionDecorations(player, plotName)
+                    break
+                end
+            end
         end
     end
 end)

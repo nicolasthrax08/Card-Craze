@@ -12,6 +12,7 @@ local TweenService = game:GetService("TweenService")
 
 local localPlayer = Players.LocalPlayer
 local GameConfig = require(ReplicatedStorage:WaitForChild("Source"):WaitForChild("GameConfig"))
+local TutorialAndBillboardManager = require(script.Parent:WaitForChild("TutorialAndBillboardManager"))
 
 -- UI Theme Colors
 local Theme = {
@@ -148,6 +149,9 @@ function UIManager:BuildHUD()
 
     menuButton.MouseButton1Click:Connect(function()
         self.CollectionMenu.Visible = not self.CollectionMenu.Visible
+        if self.CollectionMenu.Visible and TutorialAndBillboardManager.TutorialStep == 3 then
+            TutorialAndBillboardManager:AdvanceTutorial(localPlayer, 4)
+        end
     end)
 end
 
@@ -337,6 +341,9 @@ function UIManager:PopulateInventory(cards, equippedUID)
 
                 actionBtn.MouseButton1Click:Connect(function()
                     equipEvent:FireServer(c.UID)
+                    if TutorialAndBillboardManager.TutorialStep == 4 then
+                        TutorialAndBillboardManager:AdvanceTutorial(localPlayer, 5)
+                    end
                 end)
             end
         end
