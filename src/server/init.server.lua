@@ -457,6 +457,19 @@ upgradeEvent.OnServerEvent:Connect(function(player, sourceCardID, targetLevel)
             upgradeEvent:FireClient(player, "Failed", "Invalid upgrade level request.")
             return
         end
+
+        local cardConf = nil
+        for _, c in ipairs(GameConfig.Cards) do
+            if c.ID == sourceCardID then
+                cardConf = c
+                break
+            end
+        end
+        if not cardConf then
+            upgradeEvent:FireClient(player, "Failed", "Invalid card ID request.")
+            return
+        end
+
         local reqCount = GameConfig.Upgrades[currentLvl].RequiredForNext
 
         -- Collect owned copies
